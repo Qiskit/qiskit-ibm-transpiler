@@ -12,9 +12,11 @@
 
 """Tests for the ai routing pass"""
 
+from types import SimpleNamespace
+
 import pytest
-from qiskit import QuantumCircuit
-from qiskit.transpiler import PassManager
+from qiskit import ClassicalRegister, QuantumCircuit
+from qiskit.transpiler import CouplingMap, PassManager
 from qiskit.transpiler.exceptions import TranspilerError
 
 from qiskit_ibm_transpiler.ai.routing import AIRouting
@@ -279,3 +281,39 @@ def test_ai_routing_pass_with_coupling_map(
     circuit = ai_routing_pass.run(qv_circ)
 
     assert isinstance(circuit, QuantumCircuit)
+
+
+@pytest.mark.parametrize(
+    "register_order", [("unused", "meas"), ("meas", "unused"), ("meas",)]
+)
+@pytest.mark.parametrize("routed_width", [2, 3])
+def test_ai_routing_preserves_classical_registers(register_order, routed_width):
+    circuit = QuantumCircuit(2)
+    registers = {name: ClassicalRegister(2, name) for name in register_order}
+    circuit.add_register(*(registers[name] for name in register_order))
+    circuit.h(0)
+    circuit.cx(0, 1)
+    circuit.measure([0, 1], registers["meas"])
+
+    def identity_routing(circuit, **kwargs):
+        assert [reg.name for reg in circuit.cregs] == [
+            name for name in register_order if name != "meas"
+        ]
+        return (
+            QuantumCircuit(routed_width).compose(circuit),
+            list(range(routed_width)),
+            list(range(routed_width)),
+        )
+
+    routing_pass = AIRouting(coupling_map=CouplingMap.from_line(routed_width))
+    routing_pass.service = SimpleNamespace(routing=identity_routing)
+    routed_circuit = PassManager(routing_pass).run(circuit)
+
+    assert routed_circuit.num_qubits == routed_width
+    assert routed_circuit.cregs == circuit.cregs
+    assert routed_circuit.clbits == circuit.clbits
+    assert [
+        instruction.clbits[0]
+        for instruction in routed_circuit.data
+        if instruction.operation.name == "measure"
+    ] == list(registers["meas"])
