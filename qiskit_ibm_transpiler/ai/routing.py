@@ -226,16 +226,22 @@ class AIRouting(TransformationPass):
 
         # TODO: Improve this
         nq = max(init_layout) + 1
-        routed_qc = QuantumCircuit(nq).compose(
-            routed_qc, qubits=range(routed_qc.num_qubits)
+        padded_qc = QuantumCircuit(nq)
+        if measurements:
+            # Preserve the input classical bit order, even if some registers
+            # survived remove_final_measurements.
+            padded_qc.add_bits(dag.clbits)
+            padded_qc.add_register(*cregs)
+        routed_qc = padded_qc.compose(
+            routed_qc,
+            qubits=range(routed_qc.num_qubits),
+            clbits=routed_qc.clbits if measurements else None,
         )
 
         # Restore final measurements if they were removed
         if len(measurements) > 0:
             meas_qubits = [final_layout[g.qubits[0]._index] for g in measurements]
             routed_qc.barrier(meas_qubits)
-            for creg in cregs:
-                routed_qc.add_register(creg)
             for g, q in zip(measurements, meas_qubits):
                 routed_qc.append(g.operation, qargs=(q,), cargs=g.clbits)
 
